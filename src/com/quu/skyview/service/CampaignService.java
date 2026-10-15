@@ -8,8 +8,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import javax.enterprise.context.RequestScoped;
-import javax.inject.Inject;
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.inject.Inject;
 
 import com.quu.skyview.dao.ICampaignDAO;
 import com.quu.skyview.model.Campaign;
@@ -99,7 +99,8 @@ public class CampaignService implements ICampaignService{
     		//active status.
     		if(active == 1)
 	    	{
-	    		new Thread(() -> Util.clearQuuRDSCache()).start();
+	    		//new Thread(() -> Util.clearQuuRDSCache()).start();
+    			new Thread(() -> Util.clearQuuRDSCache(String.valueOf(id), 0)).start();
 	    	}
 	    	    		   		
 	    	return id;
@@ -123,7 +124,8 @@ public class CampaignService implements ICampaignService{
 		
     	campaignDAO.delete(id);
     	
-    	new Thread(() -> Util.clearQuuRDSCache()).start();
+    	//new Thread(() -> Util.clearQuuRDSCache()).start();
+    	new Thread(() -> Util.clearQuuRDSCache(String.valueOf(id), 16)).start();
     	    	
     	return 1;
     }

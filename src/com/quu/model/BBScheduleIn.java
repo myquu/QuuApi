@@ -18,12 +18,15 @@ import lombok.Setter;
 @JsonIgnoreProperties(ignoreUnknown = true) 
 public class BBScheduleIn {
 
+	private int id;  //If null is passed it will have its default value of 0
 	private String name;
 	private String start_time;
 	@Setter(AccessLevel.NONE)  //NONE means do not generate a setter for this property
     private String end_time;
 	
     private int duration;
+    private int duration2;
+    
     private List<String> radio_station_ids;
     private List<String> day_ids;
 	private List<String> option_ids;

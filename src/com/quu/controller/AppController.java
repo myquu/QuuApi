@@ -3,8 +3,8 @@ package com.quu.controller;
 import java.util.HashSet;
 import java.util.Set;
 
-import javax.ws.rs.ApplicationPath;
-import javax.ws.rs.core.Application;
+import jakarta.ws.rs.ApplicationPath;
+import jakarta.ws.rs.core.Application;
 
 @ApplicationPath("/quu")
 public class AppController extends Application {
@@ -16,6 +16,7 @@ public class AppController extends Application {
 		Set<Class<?>> resources = new HashSet<>();
         
 		resources.add(QuuController.class);
+		resources.add(ReportController.class);
 				
         return resources;
 		

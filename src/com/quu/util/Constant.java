@@ -9,7 +9,6 @@ import java.io.*;
 import java.time.format.DateTimeFormatter;
 import java.util.Properties;
 
-import javax.annotation.ManagedBean;
 
 // Referenced classes of package com.quu.j2g.businesslogic:
 //            LinkedProperties, RDSParser
@@ -26,6 +25,8 @@ public class Constant
     public static final String DELETEIMAGESERVICE_URL;
     public static final String BIZCAMPAIGNPREVIEWURL;
     public static final String RTCAMPAIGNPREVIEWURL;	
+    // Server-only secret used to sign long-lived station-group JWTs.
+    public static final String RT_AFFIDAVIT_SUMMARY_JWT_SECRET;
     
     public static final DateTimeFormatter dateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     public static final DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -56,5 +57,6 @@ public class Constant
         DELETEIMAGESERVICE_URL = props.getProperty("DELETEIMAGESERVICE_URL");
         BIZCAMPAIGNPREVIEWURL = props.getProperty("BIZCAMPAIGNPREVIEWURL");
         RTCAMPAIGNPREVIEWURL = props.getProperty("RTCAMPAIGNPREVIEWURL");
+        RT_AFFIDAVIT_SUMMARY_JWT_SECRET = props.getProperty("RT_AFFIDAVIT_SUMMARY_JWT_SECRET");
     }
 }

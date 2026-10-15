@@ -9,12 +9,14 @@ import lombok.NoArgsConstructor;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import lombok.ToString;
 
 
 @NoArgsConstructor  //This is needed to deserialize from the JSON to object in controller.
 @AllArgsConstructor
 @Getter
 @Setter
+@ToString
 @JsonIgnoreProperties(ignoreUnknown = true)  //This is so fields passed from controller but not declared here are ignored.
 public class LineItemIn {
 
@@ -23,6 +25,9 @@ public class LineItemIn {
 	
 	@JsonProperty("VC_LineItem_ID")
 	private String VC_LineItem_ID;
+	
+	@JsonProperty("VC_isci")
+	private String isci;  
 	
 	@JsonProperty("VC_campaign")
 	private String name;  //Line item name

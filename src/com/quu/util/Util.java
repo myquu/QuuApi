@@ -178,7 +178,15 @@ public class Util
     {
     	sendGetRequest("http://myquu.name:8080/QuuRDS/cache", false);
     }
-    
+	public static void clearQuuRDSCache(String ids, int type)
+    {        
+	    Map<String, String> data = new HashMap<>();
+		data.put("ids", ids);
+		data.put("type", String.valueOf(type));
+		
+		Util.getWebResponse("http://myquu.name:8080/QuuRDS/specificcache", data, false);
+    }
+        
     //This function generates DPS fields from the passed line1 and line2 (can be null). It will create at max 8 fields and return them in a list.
     public static List<String> setDPSFields(String line1, String line2)
     {

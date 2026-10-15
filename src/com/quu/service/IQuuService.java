@@ -7,9 +7,15 @@ import com.quu.model.BBCampaignIn;
 import com.quu.model.BBCampaignOut;
 import com.quu.model.BBSchedulesIn;
 import com.quu.model.BBCampaignsIn;
+import com.quu.model.BBScheduleIn;
+import com.quu.model.BBScheduleOutWithStatus;
 import com.quu.model.CartAssignment;
-import com.quu.model.EmergencyBlastHotkey;
+import com.quu.model.EmergencyBlastHotkeyCategory;
+import com.quu.model.EmergencyBlastHotkeyIn;
+import com.quu.model.EmergencyBlastHotkeysIn;
+import com.quu.model.EmergencyBlastHotkeyIn;
 import com.quu.model.RTLog;
+import com.quu.model.RapidPlayout;
 import com.quu.model.StationMaps;
 import com.quu.model.TimeAvailablePerHour;
 import com.quu.model.TimeAvailablePerHourOutput;
@@ -18,25 +24,28 @@ public interface IQuuService {
 
 	public StationMaps getStations();
 	
-	public List<RTLog> getStationRTLogs(String sid);
-	
 	
 	public List<BBCampaignOut> saveBillboardsAndDependants(BBCampaignsIn billboardsWithActivateValue);
 	
-	public int createBillboardSchedules(BBSchedulesIn schedules, boolean takeStatusAction);
+	public BBScheduleOutWithStatus saveBillboardSchedules(BBSchedulesIn schedules, boolean takeStatusAction);
+	
+	public List<BBScheduleIn> getBillboardSchedules(int campaignId);
 	
 	public int activateBillboard(int id);
 	
 	public int deactivateBillboard(int id);
 	
-	
-	public List<EmergencyBlastHotkey> getEmergencyblastHotkeys(int stationId);
-	
-	public int activateEmergencyblastHotkey(int id);
+	public int deleteBillboard(int id);
 	
 	
-	public List<CartAssignment> getCartAssignmentHistory(int campaignId);
+	public List<EmergencyBlastHotkeyIn> getEmergencyblastHotkeys(int stationId);
 	
+	public List<EmergencyBlastHotkeyCategory> getEmergencyblastHotkeyCategories(int stationId);
 	
-	public TimeAvailablePerHourOutput getTimeAvailablePerHour(String sid, String date);
+	public List<BBCampaignOut> saveEmergencyblastHotkeysAndDependants(EmergencyBlastHotkeysIn emergencyBlastHotkeysWithActivateValue);
+	
+	public int activateEmergencyblastHotkey(int id, boolean takeStatusAction);
+	
+	public int deactivateEmergencyblastHotkey(int id, boolean takeStatusAction);	
+	
 }

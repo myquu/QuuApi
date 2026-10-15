@@ -7,7 +7,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 
-import javax.enterprise.context.RequestScoped;
+import jakarta.enterprise.context.RequestScoped;
 
 import com.quu.dao.BaseDAO;
 import com.quu.vcreative.model.CampaignIn;
@@ -21,6 +21,7 @@ import com.quu.vcreative.model.LineItemIn;
 @RequestScoped
 public class CampaignDAO extends BaseDAO implements ICampaignDAO{
 	
+	//Both this and saveLineItem share the same connection object. This was done to prevent headless adsyncs.
 	public int saveOrder(CampaignIn campaign)
     {
     	try(
@@ -49,35 +50,32 @@ public class CampaignDAO extends BaseDAO implements ICampaignDAO{
     {
     	try(
     			Connection conn = getBusinessDBConnection();
-    			CallableStatement st = conn.prepareCall("call SaveRDSCampaignVC(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    			CallableStatement st = conn.prepareCall("call SaveRDSCampaignVC(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
 			)
         {
     		st.setInt(1, itemId);
     		st.setString(2, lineItem.getVC_LineItem_ID());
-    		st.setString(3, lineItem.getName());
-            st.setString(4, lineItem.getStartDate());
-            st.setString(5, lineItem.getEndDate());
-            st.setString(6, lineItem.getLine1());
-            st.setString(7, lineItem.getLine2());
-            st.setString(8, lineItem.getDps1());
-            st.setString(9, lineItem.getDps2());
-            st.setString(10, lineItem.getDps3());
-            st.setString(11, lineItem.getDps4());
-            st.setString(12, lineItem.getDps5());
-            st.setString(13, lineItem.getDps6());
-            st.setString(14, lineItem.getDps7());
-            st.setString(15, lineItem.getDps8());
-            st.setString(16, lineItem.getImageName());
-            st.setString(17, lineItem.getEmail());
-            
-            st.registerOutParameter(18, Types.INTEGER);
-            st.setInt(18, lineItem.getId() != 0 ? lineItem.getId() : -1);
-            
+    		st.setString(3, lineItem.getIsci());
+    		st.setString(4, lineItem.getName());
+            st.setString(5, lineItem.getStartDate());
+            st.setString(6, lineItem.getEndDate());
+            st.setString(7, lineItem.getLine1());
+            st.setString(8, lineItem.getLine2());
+            st.setString(9, lineItem.getDps1());
+            st.setString(10, lineItem.getDps2());
+            st.setString(11, lineItem.getDps3());
+            st.setString(12, lineItem.getDps4());
+            st.setString(13, lineItem.getDps5());
+            st.setString(14, lineItem.getDps6());
+            st.setString(15, lineItem.getDps7());
+            st.setString(16, lineItem.getDps8());
+            st.setString(17, lineItem.getImageName());
+            st.setString(18, lineItem.getEmail());
             st.registerOutParameter(19, Types.INTEGER);
-            
+            st.setInt(19, lineItem.getId() != 0 ? lineItem.getId() : -1);
+            st.registerOutParameter(20, Types.INTEGER);
             st.executeUpdate();
-	        
-            return new int[] {st.getInt(18), st.getInt(19)}; 
+            return new int[] {st.getInt(19), st.getInt(20)}; 
 		}
         catch(SQLException ex)
         {

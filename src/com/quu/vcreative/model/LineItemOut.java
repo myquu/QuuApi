@@ -18,7 +18,7 @@ import lombok.Setter;
 public class LineItemOut {
 
 	@JsonProperty("VC_LineItem_ID")
-	private String VC_LineItem_ID;
+	private String vcLineItemId;
 	
 	@JsonProperty("Q_LineItem_ID")  //@JsonProperty("RDS_LineItem_ID")
 	private int id;  //Line item id

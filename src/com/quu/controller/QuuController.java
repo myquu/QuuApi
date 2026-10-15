@@ -4,27 +4,27 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import javax.inject.Inject;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.GET;
-import javax.ws.rs.POST;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
-import javax.ws.rs.QueryParam;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 
 import com.quu.model.BBCampaignOut;
 import com.quu.model.BBSchedulesIn;
 import com.quu.model.BBCampaignsIn;
-import com.quu.model.CartAssignment;
-import com.quu.model.EmergencyBlastHotkey;
-import com.quu.model.RTLog;
+import com.quu.model.BBScheduleIn;
+import com.quu.model.BBScheduleOutWithStatus;
+import com.quu.model.EmergencyBlastHotkeyCategory;
+import com.quu.model.EmergencyBlastHotkeyIn;
+import com.quu.model.EmergencyBlastHotkeysIn;
 import com.quu.model.Station;
 import com.quu.model.StationMaps;
-import com.quu.model.TimeAvailablePerHour;
-import com.quu.model.TimeAvailablePerHourOutput;
 import com.quu.service.IQuuService;
 import com.quu.util.Util;
 
@@ -54,19 +54,7 @@ public class QuuController {
 		}
 		
 		return Response.status(Response.Status.OK).entity(stationList).build(); 
-	}
-	
-	
-	//Gets the top 3 logs for every station in the system.
-	@GET
-	@Path("/RTLogs")
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response getRTLogs(@QueryParam("sid") String sid) 
-	{
-		List<RTLog> log = quuService.getStationRTLogs(sid);
-		
-		return Response.status(Response.Status.OK).entity(log).build();
-	}
+	}	
 	
 	
 	//Creates/Updates billboards including its RT text and schedule from the data Post. There can be multiple BBs in a post.
@@ -84,25 +72,39 @@ public class QuuController {
 	//This is a subset of the above method. Creates schedules for a billboard (whose id is posted) that's already created. There can be multiple schedules each having multiple days, options and stations.
 	//Before making this POST the campaign is created from the UI with a schedule (that includes station) and activated. This means there is at least 1 entry for it qrt_station_campaigns_order table.
 	@POST
-	@Path("/billboardSchedules/add")
+	@Path("/billboardSchedules/save")
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response createBillboardSchedules(BBSchedulesIn schedules)
+	public Response saveBillboardSchedules(BBSchedulesIn schedules)
 	{
-		int status = quuService.createBillboardSchedules(schedules, true);
+		BBScheduleOutWithStatus scheduleOutWithStatus = quuService.saveBillboardSchedules(schedules, true);
 		
-		if(status == 1)
-			return Response.status(Response.Status.OK).build();
+		if(scheduleOutWithStatus.getStatus() == 1)
+			return Response.status(Response.Status.OK).entity(scheduleOutWithStatus.getSchedules()).build();
 		else
-			return Response.status(Response.Status.PARTIAL_CONTENT).entity(status).build();
+			return Response.status(Response.Status.PARTIAL_CONTENT).entity(scheduleOutWithStatus.getSchedules()).build();
 	}	
+	
+	@GET
+	@Path("/billboardSchedules")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getBillboardSchedules(@QueryParam("id") int id) 
+	{
+		List<BBScheduleIn> schedules = quuService.getBillboardSchedules(id);
+		
+		return Response.status(Response.Status.OK).entity(schedules).build();
+	}
 	
 	@POST
 	@Path("/billboard/activate/{id}")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response activateBillboard(@PathParam("id") int id) 
+	public Response activateBillboard(@PathParam("id") int id, @QueryParam("origine") String origine) 
 	{
+		Util.logQueryString("Activate Billboard called for id: " + id + " from: " + origine);
+		
 		int status = quuService.activateBillboard(id);
+		
+		Util.logQueryString("Activate Billboard " + id + " from: " + origine + " Status: " + status);
 		
 		if(status == 1)
 			return Response.status(Response.Status.OK).build();
@@ -113,9 +115,13 @@ public class QuuController {
 	@POST
 	@Path("/billboard/deactivate/{id}")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response deactivateBillboard(@PathParam("id") int id) 
+	public Response deactivateBillboard(@PathParam("id") int id, @QueryParam("origine") String origine) 
 	{
+		//Util.logQueryString("Deactivate Billboard called for id: " + id + " from: " + origine);
+		
 		int status = quuService.deactivateBillboard(id);
+		
+		Util.logQueryString("Deactivate Billboard " + id + " from: " + origine + " Status: " + status);
 		
 		if(status == 1)
 			return Response.status(Response.Status.OK).build();
@@ -123,24 +129,59 @@ public class QuuController {
 			return Response.status(Response.Status.NO_CONTENT).build();
 	}
 	
+	@POST
+	@Path("/billboard/delete/{id}")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response deleteBillboard(@PathParam("id") int id) 
+	{			
+		int status = quuService.deleteBillboard(id);
+		
+		if(status == 1)
+			return Response.status(Response.Status.OK).build();
+		else
+			return Response.status(Response.Status.NO_CONTENT).build();
+	}
 	
+		
 	//Gets the list all emergencyblast campaigns of hotkey type.
 	@GET
 	@Path("/emergencyblast/hotkeys")
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response getEmergencyblastHotkeys(@QueryParam("stationId") int stationId) 
 	{
-		List<EmergencyBlastHotkey> list = quuService.getEmergencyblastHotkeys(stationId);
+		List<EmergencyBlastHotkeyIn> list = quuService.getEmergencyblastHotkeys(stationId);
 		
 		return Response.status(Response.Status.OK).entity(list).build(); 
 	}
+	
+	//Gets the list all hotkey categories. Hotkey includes both Blasts and Emergencies.
+	@GET
+	@Path("/emergencyblast/hotkey/categories")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getEmergencyblastHotkeyCategories(@QueryParam("stationId") int stationId) 
+	{
+		List<EmergencyBlastHotkeyCategory> list = quuService.getEmergencyblastHotkeyCategories(stationId);
+		
+		return Response.status(Response.Status.OK).entity(list).build(); 
+	}
+	
+	@POST
+	@Path("/emergencyblast/hotkey/save")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response saveEmergencyblastHotkey(EmergencyBlastHotkeysIn emergencyBlastHotkeysWithActivateValue)
+	{
+		List<BBCampaignOut> status = quuService.saveEmergencyblastHotkeysAndDependants(emergencyBlastHotkeysWithActivateValue);
+		
+		return Response.status(Response.Status.OK).entity(status).build();		
+	}	
 	
 	@POST
 	@Path("/emergencyblast/hotkey/activate/{id}")
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response activateEmergencyblastHotkey(@PathParam("id") int id) 
 	{
-		int status = quuService.activateEmergencyblastHotkey(id);
+		int status = quuService.activateEmergencyblastHotkey(id, true);
 		
 		if(status == 1)
 			return Response.status(Response.Status.OK).build();
@@ -148,32 +189,18 @@ public class QuuController {
 			return Response.status(Response.Status.NO_CONTENT).build();
 	}
 	
-	
-	//Gets the complete Ad sync specific contract type cart change history for the given campaign id and station SID.
-	@GET
-	@Path("/cartHistory")
+	@POST
+	@Path("/emergencyblast/hotkey/deactivate/{id}")
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response cartAssignmentHistory(@QueryParam("campaign_id") int campaignId) 
+	public Response deactivateEmergencyblastHotkey(@PathParam("id") int id) 
 	{
-		List<CartAssignment> detailList = quuService.getCartAssignmentHistory(campaignId);
+		int status = quuService.deactivateEmergencyblastHotkey(id, true);
 		
-		return Response.status(Response.Status.OK).entity(detailList).build();
-	}
-	
-	
-	//https://github.com/QuuInc/Quu2GoV2_QA/issues/236#issuecomment-3184413081
-	@GET
-	@Path("/availFinder")
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response getTimeAvailablePerHour(@QueryParam("SID") String sid, @QueryParam("date") String date) 
-	{
-		TimeAvailablePerHourOutput output = quuService.getTimeAvailablePerHour(sid, date);
-		
-		if(output != null)
-			return Response.status(Response.Status.OK).entity(output).build();
+		if(status == 1)
+			return Response.status(Response.Status.OK).build();
 		else
 			return Response.status(Response.Status.NO_CONTENT).build();
-	}
+	}	
 	
 	
 	@POST

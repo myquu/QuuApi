@@ -2,18 +2,20 @@ package com.quu.vcreative.controller;
 
 import java.util.List;
 
-import javax.enterprise.context.RequestScoped;
-import javax.inject.Inject;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.DELETE;
-import javax.ws.rs.GET;
-import javax.ws.rs.POST;
-import javax.ws.rs.PUT;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response;
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.servlet.http.HttpServletRequest;
 
 import com.quu.util.Constant;
 import com.quu.util.Util;
@@ -22,7 +24,6 @@ import com.quu.vcreative.model.CampaignOut;
 import com.quu.vcreative.model.CampaignStationIn;
 import com.quu.vcreative.model.CampaignStationOut;
 import com.quu.vcreative.model.ImageIn;
-import com.quu.vcreative.model.LineItemIn;
 import com.quu.vcreative.model.LineItemOut;
 import com.quu.vcreative.service.ICampaignService;
 
@@ -38,8 +39,10 @@ public class CampaignController {
 	@POST
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	public Response save(CampaignIn campaignIn)
+	public Response save(CampaignIn campaignIn, @Context HttpServletRequest request)
 	{
+		// Removed manual reading of request body to avoid IllegalStateException
+		// Log the deserialized object instead
 		//Util.logQueryString(campaignIn.toString());
 		
 		CampaignOut campaignOut = campaignService.save(campaignIn);

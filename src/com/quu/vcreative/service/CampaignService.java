@@ -3,16 +3,19 @@ package com.quu.vcreative.service;
 import java.beans.IntrospectionException;
 import java.beans.PropertyDescriptor;
 import java.lang.reflect.InvocationTargetException;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import javax.enterprise.context.RequestScoped;
-import javax.inject.Inject;
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.inject.Inject;
 
-import org.apache.commons.lang.ArrayUtils;
+import org.apache.commons.lang3.ArrayUtils;
 
 import com.quu.vcreative.dao.ICampaignDAO;
 import com.quu.vcreative.model.CampaignIn;
@@ -40,83 +43,99 @@ public class CampaignService implements ICampaignService{
     private ICampaignDAO campaignDAO;
 		
 
-    //Handles both add and edit of an Order and line items inside it. 
+    //Handles both add and edit of an Order and line items inside it. We are using the same connection object to add the Order and its line items. This is to prevent headless Adsyncs (Ad syncs without Orders).
     @Override
-    public CampaignOut save(CampaignIn campaignIn) {
-        
-    	CampaignOut campaignOut = new CampaignOut();
-    	campaignOut.setVC_POID(campaignIn.getVC_POID());
-    	
-    	int itemId = campaignDAO.saveOrder(campaignIn);
-    	
-    	if(itemId != -1)
-    	{
-    		boolean anyActive = false;
-    		
-    		List<LineItemOut> lineItemOuts = new ArrayList<LineItemOut>(); 
-    		
-    		for(LineItemIn lineItemIn : campaignIn.getLineItems())
-    		{
-    			String VCImageUrl = lineItemIn.getImageUrl(),
-					imageName = null;
-    			
-    			if(VCImageUrl != null)
-	        	{
-	        		imageName = VCImageUrl.substring(VCImageUrl.lastIndexOf("/")+1);
-	        		lineItemIn.setImageName(imageName);
-	        	}
-    			
-    			List<String> list = Util.setDPSFields(lineItemIn.getLine1(), lineItemIn.getLine2());
-    			
-    			if(list != null)
-    	    	{
-    	    		//Populate DPS fields using reflection
-    	    		try 
-    	    		{
-    	    			for(int i=0; i<list.size(); i++)
-    	        		{
-    		    			PropertyDescriptor pd = new PropertyDescriptor("dps"+(i+1), lineItemIn.getClass());
-    		    			// Call setter on specified property (setDps1())
-    		    			pd.getWriteMethod().invoke(lineItemIn, list.get(i));
-    	        		}
-    			    } 
-    	    		catch (IntrospectionException | IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {}
-    	    	}
-    			
-	    		int[] ret = campaignDAO.saveLineItem(itemId, lineItemIn);
-	    		
-	    		if(ret != null)
-	    		{
-	    			int lineItemId = ret[0],
-        				active = ret[1];
-	    			
-	    			if(active == 1)
-	    			{
-	    				anyActive = true;
-	    			}
-	    			
-	    			//Copy the image to our imageserver
-	    			if(imageName != null)
-	    	    	{
-	    	    		final String imageNameF = imageName;
-	    	    		
-	    	    		new Thread(() -> saveImageOnImageserver(VCImageUrl, lineItemId, imageNameF)).start();
-	    	    	}
-	    			
-	    			lineItemOuts.add(new LineItemOut(lineItemIn.getVC_LineItem_ID(), lineItemId, (Constant.BIZCAMPAIGNPREVIEWURL + lineItemId)));
-		        }
-    		}
-    		
-    		campaignOut.setLineItems(lineItemOuts);
-    		
-    		//If any line item is active clear the cache.
-    		if(anyActive)
-    		{
-    			new Thread(() -> Util.clearQuuRDSCache()).start();
-    		}
-    	}
-    	
-    	return campaignOut;
+    public CampaignOut save(CampaignIn campaignIn) 
+    {
+        CampaignOut campaignOut = new CampaignOut();
+        campaignOut.setVcPoid(campaignIn.getVC_POID());
+
+        int itemId = campaignDAO.saveOrder(campaignIn);
+
+        if(itemId != -1)
+        {
+            String activeLineitemIds = "";
+            List<LineItemOut> lineItemOuts = new ArrayList<LineItemOut>();
+            
+            for(LineItemIn lineItemIn : campaignIn.getLineItems())
+            {
+                if (lineItemIn.getStartDate() == null || lineItemIn.getEndDate() == null) 
+                {
+                    continue;
+                }
+                
+                //Check for valid campaign. End date should not be before start date and line 1 should not be null.
+                LocalDate startDate = LocalDate.parse(lineItemIn.getStartDate(), Constant.dateFormatter), 
+                        endDate = LocalDate.parse(lineItemIn.getEndDate(), Constant.dateFormatter);
+                
+                if(endDate.isBefore(startDate) || lineItemIn.getLine1() == null)
+                {
+                    continue;
+                }
+                
+                
+                String VCImageUrl = lineItemIn.getImageUrl(), imageName = null;
+                
+                if(VCImageUrl != null)
+                {
+                    imageName = VCImageUrl.substring(VCImageUrl.lastIndexOf("/")+1);
+                    lineItemIn.setImageName(imageName);
+                }
+                
+                List<String> list = Util.setDPSFields(lineItemIn.getLine1(), lineItemIn.getLine2());
+                
+                if(list != null)
+                {
+                	//Populate DPS fields using reflection
+                    try 
+                    {
+                        for(int i=0; i<list.size(); i++)
+                        {
+                            PropertyDescriptor pd = new PropertyDescriptor("dps"+(i+1), lineItemIn.getClass());
+                            pd.getWriteMethod().invoke(lineItemIn, list.get(i));  //Call setter on specified property (setDps1())
+                        }
+                    } 
+                    catch (IntrospectionException | IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {}
+                }
+                
+                int[] ret = campaignDAO.saveLineItem(itemId, lineItemIn);
+                
+                if(ret != null)
+                {
+                    int lineItemId = ret[0], active = ret[1];
+                    
+                    //WHEN VCREATIVE STARTS HANDLING -1 AND -2 ERORS ON THEIR SIDE THEN UNCOMMENT THE BELOW CODE AND UNCOMMENT THE ERROR BLOCKS IN THE 2 SPs.
+                    //if(!(lineItemId == -1 || lineItemId == -2))  //-1 is failure in creating the line item, -2 is when the order id does not exist. 
+                    //{   
+                        if(active == 1)
+                        {
+                            activeLineitemIds += lineItemId + ",";
+                        }
+                        
+                        //Copy the image to our imageserver
+                        if(imageName != null)
+                        {
+                            final String imageNameF = imageName;
+                            new Thread(() -> saveImageOnImageserver(VCImageUrl, lineItemId, imageNameF)).start();
+                        }
+                    //}
+                    
+                    lineItemOuts.add(new LineItemOut(lineItemIn.getVC_LineItem_ID(), lineItemId, (Constant.BIZCAMPAIGNPREVIEWURL + lineItemId)));
+                }
+            }
+            
+            campaignOut.setLineItems(lineItemOuts);
+            
+            //If any line item is active clear the cache.
+    		if(!activeLineitemIds.isEmpty())
+            {
+                final String activeLineitemIdsF = activeLineitemIds.substring(0, activeLineitemIds.length()-1);  //Remove the last comma
+                
+                new Thread(() -> Util.clearQuuRDSCache(String.valueOf(activeLineitemIdsF), 0)).start();
+            }
+        }
+                
+        return campaignOut;
     }
 
         
@@ -124,6 +143,12 @@ public class CampaignService implements ICampaignService{
     @Override
     public int assignImage(ImageIn imageIn) {
         
+    	if(imageIn.getImageUrl() == null)
+		{
+			return 0; //Image url is not provided in the request
+		}
+    	
+    	
     	String VCImageUrl = imageIn.getImageUrl(),
 			imageName = VCImageUrl.substring(VCImageUrl.lastIndexOf("/")+1);
     	
@@ -139,7 +164,8 @@ public class CampaignService implements ICampaignService{
 	    	//active status
 	    	if(ret[1] == 1)
 	    	{
-	    		new Thread(() -> Util.clearQuuRDSCache()).start();
+	    		//new Thread(() -> Util.clearQuuRDSCache()).start();
+	    		new Thread(() -> Util.clearQuuRDSCache(String.valueOf(imageIn.getId()), 0)).start();	    		
 	    	}
     		    	
     		final String imageNameF = imageName;
@@ -167,59 +193,55 @@ public class CampaignService implements ICampaignService{
     		String callLetters = stationCarts.getStation();
     		callLetters = callLetters.toUpperCase().replaceFirst("-FM$", "");
     		
-    		Station station = stationMap.get(callLetters);
+    		Station station = stationMap.get(callLetters);    		
     		
-    		/*
-    		//Assign only if its a partnered station with Advertiser(3) or Advertiser unlimited(4) package level. 
-    		if(station != null && (station.getPackage1() == 3 || station.getPackage1() == 4))
-    		{
-    			station_ids += station.getId() + ",";
-	    		
-	    		partneredStationCartList.add(new StationCart(null, stationCarts.getCartList(), station.getId(), station.getGroupCode()));
-	    		//campaignDAO.saveTraffic(campaignStation.getId(), station.getId(), String.join(",", cartList));
-    		}
-    		else
-    		{
-    			unpartneredStations += stationCarts.getStation() + ",";
-    		}
-    		*/
     		//Station is not in Quu
     		if(station == null)
     		{
     			unpartneredStations += stationCarts.getStation() + ",";
     		}
-    		//Station is in Quu but does not have Adsync license
+    		//Station is in Quu but does not have Adsync license. Station settings > Package > Advertiser or Advertiser unlimited (3 or 4).
     		else if(!ArrayUtils.contains(new int[]{3,4}, station.getPackage1()))
     		{
     			unlicensedStations += stationCarts.getStation() + ",";
     		}
     		//Station is partnered and licensed for Adsync
-    		else
+    		/*else
     		{
-				station_ids += station.getId() + ",";
+    			station_ids += station.getId() + ",";
+    			
+    			//If KWXX was added above then add KWXX-HD5 also.
+    			if(station.getId() == 180707)
+    			{
+					station_ids += "181813,";
+    			}
 	    		
 	    		partneredStationCartList.add(new StationCart(null, stationCarts.getCartList(), stationCarts.getVC_contractno(), station.getId(), station.getGroupCode(), station.getNoScrubCartno()));
 	    		//campaignDAO.saveTraffic(campaignStation.getId(), station.getId(), String.join(",", cartList));
+    		}*/
+    		else
+    		{
+    			station_ids += station.getId() + ",";
+    			
+    			partneredStationCartList.add(new StationCart(null, stationCarts.getCartList(), stationCarts.getVC_contractno(), station.getId(), station.getGroupCode(), station.getNoScrubCartno()));
+    			
+    			//If KWXX was added above then add KWXX-HD5 also.
+    			if(station.getId() == 180707)
+    			{
+					station = stationMap.get("KWXX-HD5");
+					
+					station_ids += station.getId() + ",";  //station_ids += "181813,";
+					
+					partneredStationCartList.add(new StationCart(null, stationCarts.getCartList(), stationCarts.getVC_contractno(), station.getId(), station.getGroupCode(), station.getNoScrubCartno()));
+    			}    		
     		}
     	}
     	
     	//If there are assignable stations
     	if(!station_ids.isEmpty())
     	{
-	    	station_ids = station_ids.substring(0, station_ids.length()-1);  //Remove the last comma
-	    	
-	    	//TEST. IF THE STATION LIST CONTAINS KBBH THEN DO NOT PROCESS THE REQUEST AND RETURN FAILURE STATUS. TO BE REMOVED
-	    	String[] elements = station_ids.split(",");
-	        
-	        for (String element : elements) 
-	        {
-	            if ("180663".equals(element)) 
-	            {
-	            	status = "0";
-		    		return new String[]{status, unpartneredStations, unlicensedStations};
-	            }
-	        }
-	    	/////////////////////////////////////////////////	    		    	
+	    	station_ids = station_ids.substring(0, station_ids.length()-1);  //Remove the last comma	    	
+	    		    		    	
 	    	/*The below call
 	    	 * 1. Adds the advertiser to the campaign by selecting an existing one or creating a new one.
 	    	 * 2. Assigns new stations to the advertiser(if needed). 
@@ -239,12 +261,14 @@ public class CampaignService implements ICampaignService{
 	    		//Iterate over the list of stations
 	    		for(StationCart stationCarts : partneredStationCartList)
 	    		{
-	    			List<String> scrubbedCartList = new ArrayList<String>();  //This list is reinitialised per station
+	    			List<String> scrubbedCartList = new ArrayList<String>();  //This and the below are reinitialised per station
+	    			
+	    			boolean scrubCart = stationCarts.getNoScrubCartno() == 0; //If noScrubCartno is 0 then we scrub carts by deleting all non numeric characters. Else we keep carts as is.
 	    			
 	    			//Iterate over the list of carts for each station
 		    		for(String scrubbedCart : stationCarts.getCartList())
 		    		{
-		    			if(stationCarts.getNoScrubCartno() == 0)
+		    			if(scrubCart)
 		    			{		    			
 			    			//Delete all non numeric characters from carts
 			    			//scrubbedCart = scrubbedCart.replaceAll("\\D", "");
@@ -256,12 +280,27 @@ public class CampaignService implements ICampaignService{
 		    			//Weed out empty cart strings. Below we take only non empty carts.
 		    			if(!scrubbedCart.isEmpty())
 		    			{
-		    				//Special handling of carts is needed for Cumulus stations. vCreative may or may not send them with leading 0s. We make sure they are 6 digits long by padding with leading zeroes. If its already 6 digits or more we leave it as is.
+		    				//Special handling of carts for Cumulus Media stations. vCreative may or may not send them with leading 0s. We make sure they are 6 digits long by padding with leading zeroes. If its already 6 digits or more we leave it as is.
 		    				if("CU".equals(stationCarts.getGroupCode()))
 				    		{
 		    					scrubbedCart = String.format("%1$6s", scrubbedCart).replace(' ', '0');
+				    		}		    				
+		    				//Special handling of carts for Bell Media stations. Keep only the first 7 chars and discard the rest.
+		    				else if("BC".equals(stationCarts.getGroupCode()))
+				    		{
+		    					scrubbedCart = scrubbedCart.length() > 7 ? scrubbedCart.substring(0, 7) : scrubbedCart;
 				    		}
-		    				
+		    				/*Special handling of carts for Audacy stations. 
+		    				Carts are like C144928 where C14 is the category and 4928 is the cart. 
+		    				The 'C' may or may not get dropped in the above scrubbing depending on the station setting 
+		    				so we apply a regex to drop either C14 or just the 14 here. We delete the first 2 or 3 chars.
+							Just keep the last 4	
+		    				*/  
+		    				else if("AU".equals(stationCarts.getGroupCode()))
+				    		{
+		    					//scrubbedCart = scrubbedCart.replaceFirst("^(?:[BC]?\\d{2})(?=\\d{4,}$)", "");  //(?:) is a non capturing group
+		    					scrubbedCart = scrubbedCart.substring(scrubbedCart.length() > 4 ? scrubbedCart.length() - 4 : 0);
+				    		}
 		    				
 		    				//Prohibit carts 9998 or 9999 from being entered. These are used for fake events and if we allowed an ad sync with these carts then During Other BBs will not show during fake events. Only Defaults will show. 
 		    				if(!Arrays.asList(new String[]{"9998", "9999"}).contains(scrubbedCart))
@@ -281,7 +320,8 @@ public class CampaignService implements ICampaignService{
 		    		}
 	    		}
 	    		
-	    		new Thread(() -> Util.clearQuuRDSCache()).start();
+	    		//new Thread(() -> Util.clearQuuRDSCache()).start();	    		
+	    		new Thread(() -> Util.clearQuuRDSCache(String.valueOf(campaignStation.getId()), 0)).start();	    		
 	    	}
 	    }
     	
@@ -333,7 +373,8 @@ public class CampaignService implements ICampaignService{
 	    	
 	    	status = "1";
     		
-	    	new Thread(() -> Util.clearQuuRDSCache()).start();
+	    	//new Thread(() -> Util.clearQuuRDSCache()).start();
+	    	new Thread(() -> Util.clearQuuRDSCache(String.valueOf(campaignStation.getId()), 0)).start();	    	
     	}
     	
     	return new String[]{status, unpartneredStations, unlicensedStations};
@@ -343,12 +384,13 @@ public class CampaignService implements ICampaignService{
         
     	int ret = campaignDAO.deactivate(POID, id);
     	
-    	new Thread(() -> Util.clearQuuRDSCache()).start();
+    	//new Thread(() -> Util.clearQuuRDSCache()).start(); 
+    	new Thread(() -> Util.clearQuuRDSCache(String.valueOf(id), 0)).start();    	
     	
     	return ret;
     }
     
-    
+    //The below call (to Resize200And600) will create both the 200x200 and the 600x600 versions and save them.
     private void saveImageOnImageserver(String VCImageUrl, int id, String imageName)
     {
     	Map<String, String> params = new HashMap<String, String>();

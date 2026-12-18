@@ -23,6 +23,9 @@ import com.quu.model.BBScheduleOutWithStatus;
 import com.quu.model.EmergencyBlastHotkeyCategory;
 import com.quu.model.EmergencyBlastHotkeyIn;
 import com.quu.model.EmergencyBlastHotkeysIn;
+import com.quu.model.NextupCampaignOut;
+import com.quu.model.NextupCampaignsIn;
+import com.quu.model.NextupScheduleIn;
 import com.quu.model.Station;
 import com.quu.model.StationMaps;
 import com.quu.service.IQuuService;
@@ -202,6 +205,82 @@ public class QuuController {
 			return Response.status(Response.Status.NO_CONTENT).build();
 	}	
 	
+	
+	//Creates/Updates next up including its RT text and schedule from the data Post. There can be multiple next ups in a post.
+	@POST
+	@Path("/nextup/save")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response saveNextupsAndDependants(NextupCampaignsIn nextupsWithActivateValue)
+	{
+		List<NextupCampaignOut> status = quuService.saveNextupsAndDependants(nextupsWithActivateValue);
+		
+		return Response.status(Response.Status.OK).entity(status).build();		
+	}	
+	
+	@POST
+	@Path("/nextup/{campaignId}/schedule/save")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response saveNextupSchedule(@PathParam("campaignId") int campaignId, NextupScheduleIn schedule)
+	{
+		int status = quuService.saveNextupSchedule(campaignId, schedule, true);
+		
+		if(status == 1)
+			return Response.status(Response.Status.OK).build();
+		else
+			return Response.status(Response.Status.PARTIAL_CONTENT).build();
+	}
+	
+	@GET
+	@Path("/nextup/schedule")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getNextupSchedule(@QueryParam("campaign_id") int campaign_id) 
+	{
+		NextupScheduleIn schedule = quuService.getNextupSchedule(campaign_id);
+		
+		return Response.status(Response.Status.OK).entity(schedule).build();
+	}
+	
+	@POST
+	@Path("/nextup/activate/{id}")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response activateNextup(@PathParam("id") int id) 
+	{
+		int status = quuService.activateNextup(id);
+		
+		if(status == 1)
+			return Response.status(Response.Status.OK).build();
+		else
+			return Response.status(Response.Status.NO_CONTENT).build();
+	}
+	
+	@POST
+	@Path("/nextup/deactivate/{id}")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response deactivateNextup(@PathParam("id") int id) 
+	{		
+		int status = quuService.deactivateNextup(id);		
+			
+		if(status == 1)
+			return Response.status(Response.Status.OK).build();
+		else
+			return Response.status(Response.Status.NO_CONTENT).build();
+	}
+	
+	@POST
+	@Path("/nextup/delete/{id}")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response deleteNextup(@PathParam("id") int id) 
+	{			
+		int status = quuService.deleteNextup(id);
+		
+		if(status == 1)
+			return Response.status(Response.Status.OK).build();
+		else
+			return Response.status(Response.Status.NO_CONTENT).build();
+	}
+		
 	
 	@POST
 	@Path("/log")

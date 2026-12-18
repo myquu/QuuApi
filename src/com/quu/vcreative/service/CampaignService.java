@@ -3,14 +3,14 @@ package com.quu.vcreative.service;
 import java.beans.IntrospectionException;
 import java.beans.PropertyDescriptor;
 import java.lang.reflect.InvocationTargetException;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
@@ -26,9 +26,7 @@ import com.quu.vcreative.model.ImageIn;
 import com.quu.vcreative.model.LineItemIn;
 import com.quu.vcreative.model.LineItemOut;
 import com.quu.vcreative.model.StationCart;
-import com.quu.dao.IQuuDAO;
 import com.quu.model.Station;
-import com.quu.model.StationMaps;
 import com.quu.util.Constant;
 import com.quu.util.Scheduler;
 import com.quu.util.Util;
@@ -43,99 +41,108 @@ public class CampaignService implements ICampaignService{
     private ICampaignDAO campaignDAO;
 		
 
-    //Handles both add and edit of an Order and line items inside it. We are using the same connection object to add the Order and its line items. This is to prevent headless Adsyncs (Ad syncs without Orders).
-    @Override
+	@Override
     public CampaignOut save(CampaignIn campaignIn) 
     {
         CampaignOut campaignOut = new CampaignOut();
-        campaignOut.setVcPoid(campaignIn.getVC_POID());
+        campaignOut.setVcPoid(campaignIn.getVC_POID());        
 
         int itemId = campaignDAO.saveOrder(campaignIn);
-
-        if(itemId != -1)
+        if(itemId == -1 || itemId == -2)  //-1: SQL/database error, -2: corrupted/orphaned item id mapping
         {
-            String activeLineitemIds = "";
-            List<LineItemOut> lineItemOuts = new ArrayList<LineItemOut>();
-            
-            for(LineItemIn lineItemIn : campaignIn.getLineItems())
+            return campaignOut;
+        }
+
+        //Keep this stream sequential: it saves each line item and collects active IDs.
+        List<Integer> activeLineItemIds = new ArrayList<>();
+        
+        List<LineItemIn> lineItems = campaignIn.getLineItems();
+        
+        List<LineItemOut> lineItemOuts = lineItems.stream()
+            .filter(lineItem -> lineItem.getStartDate() != null && lineItem.getEndDate() != null)
+            .filter(this::isValidLineItem)
+            .map(lineItem -> {
+                
+            	String imageUrl = lineItem.getImageUrl();
+                String imageName = null;
+
+                if(imageUrl != null)
+                {
+                    imageName = imageUrl.substring(imageUrl.lastIndexOf("/") + 1);
+                    lineItem.setImageName(imageName);
+                }
+
+                populateDpsFields(lineItem);
+
+                int[] ret = campaignDAO.saveLineItem(itemId, lineItem);  //ret[0] is lineItemId, ret[1] is active
+                
+                /*ret[0] can be
+                -1: SQL/database error 
+                -2: supplied item does not exist
+                -3: supplied campaign does not exist
+                -4: campaign belongs to a different item/PO
+                */
+                if (ret == null || ret[0] < 0)
+                {
+                    return null;
+                }
+
+                int lineItemId = ret[0];
+                if(ret[1] == 1)
+                {
+                    activeLineItemIds.add(lineItemId);
+                }
+
+                if(imageName != null)
+                {
+                    final String savedImageName = imageName;
+                    new Thread(() -> saveImageOnImageserver(imageUrl, lineItemId, savedImageName)).start();
+                }
+
+                return new LineItemOut(lineItem.getVC_LineItem_ID(), lineItemId, Constant.BIZCAMPAIGNPREVIEWURL + lineItemId);
+            })
+            .filter(Objects::nonNull)
+            .collect(Collectors.toList());
+
+        campaignOut.setLineItems(lineItemOuts);
+
+        String activeIds = activeLineItemIds.stream()  //convert to a comma separated string
+                .map(String::valueOf)
+                .collect(Collectors.joining(","));
+
+        if(!activeIds.isEmpty())
+        {
+            new Thread(() -> Util.clearQuuRDSCache(activeIds, 0)).start();
+        }
+
+        return campaignOut;
+    }    
+
+    private boolean isValidLineItem(LineItemIn lineItem)
+    {
+        LocalDate startDate = LocalDate.parse(lineItem.getStartDate(), Constant.dateFormatter),
+    		endDate = LocalDate.parse(lineItem.getEndDate(), Constant.dateFormatter);
+
+        return !endDate.isBefore(startDate) && lineItem.getLine1() != null;
+    }
+
+    private void populateDpsFields(LineItemIn lineItem)
+    {
+        List<String> dpsFields = Util.setDPSFields(lineItem.getLine1(), lineItem.getLine2());
+        if(dpsFields == null)
+        {
+            return;
+        }
+
+        try
+        {
+            for(int i = 0; i < dpsFields.size(); i++)
             {
-                if (lineItemIn.getStartDate() == null || lineItemIn.getEndDate() == null) 
-                {
-                    continue;
-                }
-                
-                //Check for valid campaign. End date should not be before start date and line 1 should not be null.
-                LocalDate startDate = LocalDate.parse(lineItemIn.getStartDate(), Constant.dateFormatter), 
-                        endDate = LocalDate.parse(lineItemIn.getEndDate(), Constant.dateFormatter);
-                
-                if(endDate.isBefore(startDate) || lineItemIn.getLine1() == null)
-                {
-                    continue;
-                }
-                
-                
-                String VCImageUrl = lineItemIn.getImageUrl(), imageName = null;
-                
-                if(VCImageUrl != null)
-                {
-                    imageName = VCImageUrl.substring(VCImageUrl.lastIndexOf("/")+1);
-                    lineItemIn.setImageName(imageName);
-                }
-                
-                List<String> list = Util.setDPSFields(lineItemIn.getLine1(), lineItemIn.getLine2());
-                
-                if(list != null)
-                {
-                	//Populate DPS fields using reflection
-                    try 
-                    {
-                        for(int i=0; i<list.size(); i++)
-                        {
-                            PropertyDescriptor pd = new PropertyDescriptor("dps"+(i+1), lineItemIn.getClass());
-                            pd.getWriteMethod().invoke(lineItemIn, list.get(i));  //Call setter on specified property (setDps1())
-                        }
-                    } 
-                    catch (IntrospectionException | IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {}
-                }
-                
-                int[] ret = campaignDAO.saveLineItem(itemId, lineItemIn);
-                
-                if(ret != null)
-                {
-                    int lineItemId = ret[0], active = ret[1];
-                    
-                    //WHEN VCREATIVE STARTS HANDLING -1 AND -2 ERORS ON THEIR SIDE THEN UNCOMMENT THE BELOW CODE AND UNCOMMENT THE ERROR BLOCKS IN THE 2 SPs.
-                    //if(!(lineItemId == -1 || lineItemId == -2))  //-1 is failure in creating the line item, -2 is when the order id does not exist. 
-                    //{   
-                        if(active == 1)
-                        {
-                            activeLineitemIds += lineItemId + ",";
-                        }
-                        
-                        //Copy the image to our imageserver
-                        if(imageName != null)
-                        {
-                            final String imageNameF = imageName;
-                            new Thread(() -> saveImageOnImageserver(VCImageUrl, lineItemId, imageNameF)).start();
-                        }
-                    //}
-                    
-                    lineItemOuts.add(new LineItemOut(lineItemIn.getVC_LineItem_ID(), lineItemId, (Constant.BIZCAMPAIGNPREVIEWURL + lineItemId)));
-                }
-            }
-            
-            campaignOut.setLineItems(lineItemOuts);
-            
-            //If any line item is active clear the cache.
-    		if(!activeLineitemIds.isEmpty())
-            {
-                final String activeLineitemIdsF = activeLineitemIds.substring(0, activeLineitemIds.length()-1);  //Remove the last comma
-                
-                new Thread(() -> Util.clearQuuRDSCache(String.valueOf(activeLineitemIdsF), 0)).start();
+                PropertyDescriptor property = new PropertyDescriptor("dps" + (i + 1), lineItem.getClass());
+                property.getWriteMethod().invoke(lineItem, dpsFields.get(i));
             }
         }
-                
-        return campaignOut;
+        catch(IntrospectionException | IllegalAccessException | IllegalArgumentException | InvocationTargetException e) {}
     }
 
         
@@ -179,205 +186,176 @@ public class CampaignService implements ICampaignService{
     //This method assigns stations to the campaign and adds specific carts to each station.
     public String[] assignStationsCarts(CampaignStationIn campaignStation)
     {
-    	String status = "0"; //Invalid PO id or line item id
-    	
-    	String station_ids = "",  //These are ids of assignable stations
-			unpartneredStations = "", unlicensedStations = "";
-    	
-    	List<StationCart> partneredStationCartList = new ArrayList<>();  
-		    		
-    	Map<String, Station> stationMap = Scheduler.stationMaps.getStationCallLettersMap();
-    	
-    	for(StationCart stationCarts : campaignStation.getStationCartList()) //for each station
-    	{
-    		String callLetters = stationCarts.getStation();
-    		callLetters = callLetters.toUpperCase().replaceFirst("-FM$", "");
-    		
-    		Station station = stationMap.get(callLetters);    		
-    		
-    		//Station is not in Quu
-    		if(station == null)
-    		{
-    			unpartneredStations += stationCarts.getStation() + ",";
-    		}
-    		//Station is in Quu but does not have Adsync license. Station settings > Package > Advertiser or Advertiser unlimited (3 or 4).
-    		else if(!ArrayUtils.contains(new int[]{3,4}, station.getPackage1()))
-    		{
-    			unlicensedStations += stationCarts.getStation() + ",";
-    		}
-    		//Station is partnered and licensed for Adsync
-    		/*else
-    		{
-    			station_ids += station.getId() + ",";
-    			
-    			//If KWXX was added above then add KWXX-HD5 also.
-    			if(station.getId() == 180707)
-    			{
-					station_ids += "181813,";
-    			}
-	    		
-	    		partneredStationCartList.add(new StationCart(null, stationCarts.getCartList(), stationCarts.getVC_contractno(), station.getId(), station.getGroupCode(), station.getNoScrubCartno()));
-	    		//campaignDAO.saveTraffic(campaignStation.getId(), station.getId(), String.join(",", cartList));
-    		}*/
-    		else
-    		{
-    			station_ids += station.getId() + ",";
-    			
-    			partneredStationCartList.add(new StationCart(null, stationCarts.getCartList(), stationCarts.getVC_contractno(), station.getId(), station.getGroupCode(), station.getNoScrubCartno()));
-    			
-    			//If KWXX was added above then add KWXX-HD5 also.
-    			if(station.getId() == 180707)
-    			{
-					station = stationMap.get("KWXX-HD5");
-					
-					station_ids += station.getId() + ",";  //station_ids += "181813,";
-					
-					partneredStationCartList.add(new StationCart(null, stationCarts.getCartList(), stationCarts.getVC_contractno(), station.getId(), station.getGroupCode(), station.getNoScrubCartno()));
-    			}    		
-    		}
-    	}
-    	
-    	//If there are assignable stations
-    	if(!station_ids.isEmpty())
-    	{
-	    	station_ids = station_ids.substring(0, station_ids.length()-1);  //Remove the last comma	    	
-	    		    		    	
-	    	/*The below call
-	    	 * 1. Adds the advertiser to the campaign by selecting an existing one or creating a new one.
-	    	 * 2. Assigns new stations to the advertiser(if needed). 
-	    	 * 3. Deletes all station assignments and add anew to the campaign.
-	    	 * 4. Deletes existing rdo campaigns (linked to the campaign) and its spots.
-	    	 * 5. Sets the Order and campaign to active.
-	    	 * Returns the status, advertiser id, item id, start date and end date for use later.
-	    	 */
-	    	//TBD: Check that carts exist and after Deleting all non numeric characters from them they are not empty. Do this before the below call
-	    	CampaignStationDetail detail = campaignDAO.assignStations(campaignStation.getVC_POID(), campaignStation.getId(), station_ids);
-	    	
-	    	//If its a VC campaign
-	    	if(detail.getStatus() == 1)  //If it goes inside this block, status changes to 1 but that can change on line #275
-	    	{
-	    		status = "1";
-	    		
-	    		//Iterate over the list of stations
-	    		for(StationCart stationCarts : partneredStationCartList)
-	    		{
-	    			List<String> scrubbedCartList = new ArrayList<String>();  //This and the below are reinitialised per station
-	    			
-	    			boolean scrubCart = stationCarts.getNoScrubCartno() == 0; //If noScrubCartno is 0 then we scrub carts by deleting all non numeric characters. Else we keep carts as is.
-	    			
-	    			//Iterate over the list of carts for each station
-		    		for(String scrubbedCart : stationCarts.getCartList())
-		    		{
-		    			if(scrubCart)
-		    			{		    			
-			    			//Delete all non numeric characters from carts
-			    			//scrubbedCart = scrubbedCart.replaceAll("\\D", "");
-			    			
-			    			//Delete all non digits preceding the first digit. Positive lookahead used here. This matches the rule in RDSParser for Ad syncs.
-			    			scrubbedCart = scrubbedCart.replaceAll("^\\D+(?=\\d)", "");
-		    			}
-		    			
-		    			//Weed out empty cart strings. Below we take only non empty carts.
-		    			if(!scrubbedCart.isEmpty())
-		    			{
-		    				//Special handling of carts for Cumulus Media stations. vCreative may or may not send them with leading 0s. We make sure they are 6 digits long by padding with leading zeroes. If its already 6 digits or more we leave it as is.
-		    				if("CU".equals(stationCarts.getGroupCode()))
-				    		{
-		    					scrubbedCart = String.format("%1$6s", scrubbedCart).replace(' ', '0');
-				    		}		    				
-		    				//Special handling of carts for Bell Media stations. Keep only the first 7 chars and discard the rest.
-		    				else if("BC".equals(stationCarts.getGroupCode()))
-				    		{
-		    					scrubbedCart = scrubbedCart.length() > 7 ? scrubbedCart.substring(0, 7) : scrubbedCart;
-				    		}
-		    				/*Special handling of carts for Audacy stations. 
+		Map<String, Station> stationMap = Scheduler.stationMaps.getStationCallLettersMap();
+		
+		List<String> unpartneredStationNames = new ArrayList<>(),
+			unlicensedStationNames = new ArrayList<>();
+
+		//Keep this stream sequential because it classifies stations into the two response lists.
+		//map: one input -> one output, flatMap: one input -> zero, one, or multiple outputs
+		List<StationCart> partneredStations = campaignStation.getStationCartList().stream()
+			.flatMap(eachStation -> {
+				String callLetters = eachStation.getStation().toUpperCase().replaceFirst("-FM$", "");
+				Station station = stationMap.get(callLetters);
+				
+				//Station is not in Quu
+				if(station == null)
+				{
+					unpartneredStationNames.add(eachStation.getStation());
+					return Stream.empty();
+				}				
+				//Station is in Quu but does not have Adsync license. Station settings > Package > Advertiser or Advertiser unlimited (3 or 4).
+				if(!ArrayUtils.contains(new int[]{3, 4}, station.getPackage1()))
+				{
+					unlicensedStationNames.add(eachStation.getStation());
+					return Stream.empty();
+				}
+				
+				//If it reaches here then the station is partnered and licensed for Adsync.
+				
+				StationCart primaryStation = new StationCart(null, eachStation.getCartList(), eachStation.getVC_contractno(), station.getId(), station.getGroupCode(), station.getNoScrubCartno());
+				
+				//There is special handling for KWXX so even though we added it above we don't return.
+				if(station.getId() != 180707)
+				{
+					return Stream.of(primaryStation);
+				}
+
+				//If KWXX was added above then add KWXX-HD5 also and then return.
+				Station hd5Station = stationMap.get("KWXX-HD5");
+				StationCart hd5StationCart = new StationCart(null, eachStation.getCartList(), eachStation.getVC_contractno(), hd5Station.getId(), hd5Station.getGroupCode(), hd5Station.getNoScrubCartno());
+
+				return Stream.of(primaryStation, hd5StationCart);
+			})
+			.collect(Collectors.toList());
+
+		String unpartneredStations = unpartneredStationNames.stream().map(name -> name + ",").collect(Collectors.joining()),
+			unlicensedStations = unlicensedStationNames.stream().map(name -> name + ",").collect(Collectors.joining()),
+			stationIds = partneredStations.stream().map(station -> String.valueOf(station.getStationId())).collect(Collectors.joining(","));
+
+		if(stationIds.isEmpty())
+		{
+			return new String[]{"0", unpartneredStations, unlicensedStations};
+		}
+
+		
+		//Execution will reach here if there are assignable stations
+		
+		/*The below call
+    	 * 1. Adds the advertiser to the campaign by selecting an existing one or creating a new one.
+    	 * 2. Assigns new stations to the advertiser(if needed). 
+    	 * 3. Deletes all station assignments and adds anew to the campaign.
+    	 * 4. Deletes existing rdo campaigns (linked to the campaign) and its spots.
+    	 * 5. Sets the Order and campaign to active.
+    	 * Returns the status, advertiser id, item id, start date and end date for use later.
+    	 */
+    	//TBD: Check that carts exist and after Deleting all non numeric characters from them they are not empty. Do this before the below call
+		CampaignStationDetail detail = campaignDAO.assignStations(campaignStation.getVC_POID(), campaignStation.getId(), stationIds);
+
+		if(detail.getStatus() != 1)
+		{
+			return new String[]{"0", unpartneredStations, unlicensedStations};
+		}
+
+		
+		boolean allAssignmentsSaved = partneredStations.stream()
+			.map(station -> {
+				List<String> carts = station.getCartList().stream()
+						//If DoNotScrub cart is 0, delete all non digits preceding the first digit. Positive lookahead used here. This matches the rule in RDSParser for Ad syncs.
+						.map(cart -> station.getNoScrubCartno() == 0 ? cart.replaceAll("^\\D+(?=\\d)", "") : cart)
+						//Weed out empty cart strings.
+						.filter(cart -> !cart.isEmpty())
+						.map(cart -> {
+							//Special handling of carts for Cumulus Media stations. vCreative may or may not send them with leading 0s. We make sure they are 6 digits long by padding with leading zeroes. If its already 6 digits or more we leave it as is.
+							if("CU".equals(station.getGroupCode()))
+							{
+								return String.format("%1$6s", cart).replace(' ', '0');
+							}
+							//Special handling of carts for Bell Media stations. Keep only the first 7 chars and discard the rest.
+							if("BC".equals(station.getGroupCode()))
+							{
+								return cart.length() > 7 ? cart.substring(0, 7) : cart;
+							}
+							/*Special handling of carts for Audacy stations. 
 		    				Carts are like C144928 where C14 is the category and 4928 is the cart. 
 		    				The 'C' may or may not get dropped in the above scrubbing depending on the station setting 
-		    				so we apply a regex to drop either C14 or just the 14 here. We delete the first 2 or 3 chars.
-							Just keep the last 4	
+		    				so we apply a regex to drop either C14 or just the 14 here. We delete the first 2 or 3 chars. Just keep the last 4.	
 		    				*/  
-		    				else if("AU".equals(stationCarts.getGroupCode()))
-				    		{
-		    					//scrubbedCart = scrubbedCart.replaceFirst("^(?:[BC]?\\d{2})(?=\\d{4,}$)", "");  //(?:) is a non capturing group
-		    					scrubbedCart = scrubbedCart.substring(scrubbedCart.length() > 4 ? scrubbedCart.length() - 4 : 0);
-				    		}
-		    				
-		    				//Prohibit carts 9998 or 9999 from being entered. These are used for fake events and if we allowed an ad sync with these carts then During Other BBs will not show during fake events. Only Defaults will show. 
-		    				if(!Arrays.asList(new String[]{"9998", "9999"}).contains(scrubbedCart))
-		    				{
-		    					scrubbedCartList.add(scrubbedCart);
-		    				}
-		    			}
-		    		}
-		    		
-		    		//The scrubbedCartList passed to the below function could be empty in which case an rdo campaign record will be added for the station but no specific spot would be added for that record.
-		    		int ret = campaignDAO.assignStationCarts(detail.getAdvertiserId(), detail.getItemId(), campaignStation.getId(), detail.getStartDate(), detail.getEndDate(), stationCarts.getStationId(), stationCarts.getVC_contractno(), String.join(",", scrubbedCartList));
-		    	
-		    		//If the above call failed then set status to "0". We are saying in the enclosing loop if any pass fails then we will let the loop continue with other passes but the response will be a failure code.
-		    		if(ret == 0)
-		    		{
-		    			status = String.valueOf(ret);
-		    		}
-	    		}
-	    		
-	    		//new Thread(() -> Util.clearQuuRDSCache()).start();	    		
-	    		new Thread(() -> Util.clearQuuRDSCache(String.valueOf(campaignStation.getId()), 0)).start();	    		
-	    	}
-	    }
-    	
-    	return new String[]{status, unpartneredStations, unlicensedStations};
+							if("AU".equals(station.getGroupCode()))
+							{
+								return cart.substring(cart.length() > 4 ? cart.length() - 4 : 0);
+							}
+							return cart;
+						})
+						//Prohibit carts 9998 or 9999 from being entered. These are used for fake events and if we allowed an ad sync with these carts then During Other BBs will not show during fake events. Only Defaults will show. 
+						.filter(cart -> !"9998".equals(cart) && !"9999".equals(cart))
+						.collect(Collectors.toList());
+
+				int result = campaignDAO.assignStationCarts(detail.getAdvertiserId(), detail.getItemId(), campaignStation.getId(), detail.getStartDate(), detail.getEndDate(), station.getStationId(), station.getVC_contractno(), String.join(",", carts));
+				
+				//If the above call failed then set status to "0". We are saying in the enclosing loop if any pass fails then we will let the loop continue with other passes but the response will be a failure code.
+				return result != 0;
+			})
+			//reduce starts with true and combines each value using &&. Therefore allAssignmentsSaved is true only when every database call succeeds.
+			.reduce(true, (successful, currentResult) -> successful && currentResult);  //Used reduce instead of allMatch so every station is attempted even if some fail.
+
+		new Thread(() -> Util.clearQuuRDSCache(String.valueOf(campaignStation.getId()), 0)).start();
+
+		return new String[]{allAssignmentsSaved ? "1" : "0", unpartneredStations, unlicensedStations};
     }
     
     //This method deletes carts from stations within a line item.
     public String[] deleteStationsCarts(CampaignStationIn campaignStation)
     {
-    	String status = "0"; //Invalid PO id or line item id
-    	
-    	String unpartneredStations = "", unlicensedStations = "";
-    	
-    	int ret = campaignDAO.campaignExists(campaignStation.getVC_POID(), campaignStation.getId());
-    	
-    	//If its a VC campaign
-    	if(ret == 1)
-    	{
-    		Map<String, Station> stationMap = Scheduler.stationMaps.getStationCallLettersMap();
-    		
-	    	for(StationCart stationCarts : campaignStation.getStationCartList()) //for each station
-	    	{
-	    		String callLetters = stationCarts.getStation();
-	    		callLetters = callLetters.toUpperCase().replaceFirst("-FM$", "");
-	    		
-	    		Station station = stationMap.get(callLetters);
-	    		
-	    		//Station is not in Quu
-	    		if(station == null)
-	    		{
-	    			unpartneredStations += stationCarts.getStation() + ",";
-	    		}
-	    		//Station is in Quu but does not have Adsync license
-	    		else if(!ArrayUtils.contains(new int[]{3,4}, station.getPackage1()))
-	    		{
-	    			unlicensedStations += stationCarts.getStation() + ",";
-	    		}
-	    		//Station is partnered and licensed for Adsync
-	    		else 
-	    		{
-	    			List<String> scrubbedCartList = new ArrayList<String>();  
-		    		
-	    			//Delete all non numeric characters from carts
-		    		stationCarts.getCartList().forEach(cart -> scrubbedCartList.add(cart.replaceAll("\\D", "")));
-	    			
-	    			campaignDAO.deleteStationsCarts(campaignStation.getVC_POID(), campaignStation.getId(), station.getId(), String.join(",", scrubbedCartList));
-	    		}
-	    	}
-	    	
-	    	status = "1";
-    		
-	    	//new Thread(() -> Util.clearQuuRDSCache()).start();
-	    	new Thread(() -> Util.clearQuuRDSCache(String.valueOf(campaignStation.getId()), 0)).start();	    	
-    	}
-    	
-    	return new String[]{status, unpartneredStations, unlicensedStations};
+    	//If Invalid PO id or line item id
+		if(campaignDAO.campaignExists(campaignStation.getVC_POID(), campaignStation.getId()) != 1)
+		{
+			return new String[]{"0", "", ""};  
+		}
+
+		
+		Map<String, Station> stationMap = Scheduler.stationMaps.getStationCallLettersMap();
+		
+		List<String> unpartneredStationNames = new ArrayList<>(),
+			unlicensedStationNames = new ArrayList<>();
+
+		//Keep this stream sequential because each licensed station triggers a database delete.
+		campaignStation.getStationCartList().stream()
+				.forEachOrdered(requestedStation -> { //iterate in the order
+					String callLetters = requestedStation.getStation().toUpperCase().replaceFirst("-FM$", "");
+					Station station = stationMap.get(callLetters);
+					
+					//Station is not in Quu
+					if(station == null)
+					{
+						unpartneredStationNames.add(requestedStation.getStation());
+						return;
+					}
+					//Station is in Quu but does not have Adsync license
+					if(!ArrayUtils.contains(new int[]{3, 4}, station.getPackage1()))
+					{
+						unlicensedStationNames.add(requestedStation.getStation());
+						return;
+					}
+					
+					//If it reaches here, station is partnered and licensed for Adsync
+					String carts = requestedStation.getCartList().stream()
+							.map(cart -> cart.replaceAll("\\D", ""))  //Delete all non numeric characters from carts
+							.collect(Collectors.joining(","));
+
+					campaignDAO.deleteStationsCarts(campaignStation.getVC_POID(), campaignStation.getId(), station.getId(), carts);
+				});
+
+		String unpartneredStations = unpartneredStationNames.stream()
+				.map(name -> name + ",")
+				.collect(Collectors.joining());
+		String unlicensedStations = unlicensedStationNames.stream()
+				.map(name -> name + ",")
+				.collect(Collectors.joining());
+
+		new Thread(() -> Util.clearQuuRDSCache(String.valueOf(campaignStation.getId()), 0)).start();
+
+		return new String[]{"1", unpartneredStations, unlicensedStations};
     }
     
     public int deactivate(String POID, int id) {

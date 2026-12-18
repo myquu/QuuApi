@@ -18,6 +18,8 @@ import com.quu.model.BBCampaignIn;
 import com.quu.model.BBScheduleIn;
 import com.quu.model.EmergencyBlastHotkeyCategory;
 import com.quu.model.EmergencyBlastHotkeyIn;
+import com.quu.model.NextupCampaignIn;
+import com.quu.model.NextupScheduleIn;
 import com.quu.model.Station;
 import com.quu.model.StationMaps;
 
@@ -530,4 +532,178 @@ WHERE rs.status = 1;
     	return null;
     }	
 	
+	
+	public int saveNextupAndRDSFields(NextupCampaignIn campaign)
+    {
+    	try(
+    			Connection conn = getBusinessDBConnection();
+    			CallableStatement st = conn.prepareCall("call CreateNextupAndRDSFields(?,?,?,?,?,?,?,?,?)");
+			)
+        {
+    		//Basic campaign
+    		st.setString(1, campaign.getName());
+    		st.setString(2, campaign.getAdvertiser());  //st.setNull(2, Types.VARCHAR);
+    		st.setString(3, campaign.getType());
+    		st.setString(4, campaign.getStart_date());
+            st.setString(5, campaign.getEnd_date());
+            st.setInt(6, 2423);  //Hard coded the id of quu_ingest@myquu.com
+                        
+            //RDS fields (no image here)
+            st.setString(7, campaign.getRt1());
+            st.setString(8, campaign.getRt2());
+                        
+            st.registerOutParameter(9, Types.INTEGER);
+            st.setInt(9, campaign.getId() != 0 ? campaign.getId() : -1);
+                      
+            st.executeUpdate();
+	        
+            return st.getInt(9); 
+		}
+        catch(SQLException ex)
+        {
+        	System.out.println(new java.util.Date() + "NetworkApp:QuuDAO saveNextupAndRDSFields " + ex.getMessage());
+        }
+        
+    	return -1;
+    }	
+	
+	//Returns the id of the schedule or -1 in case of error. It can only be a schedule update.
+	public int saveNextupSchedule(int campaignId, NextupScheduleIn schedule)
+    {
+    	try(
+    			Connection conn = getBusinessDBConnection();
+    			CallableStatement st = conn.prepareCall("call SaveNextupSchedule(?,?,?,?,?,?,?)");
+			)
+        {
+    		st.setInt(1, campaignId);
+    		st.setString(2, schedule.getName());
+    		st.setString(3, schedule.getStart_time());
+            st.setString(4, schedule.getEnd_time());
+    		st.setString(5, String.join(",", schedule.getDay_ids()));
+            st.setString(6, String.join(",", schedule.getRadio_station_ids()));
+            st.registerOutParameter(7, Types.INTEGER);
+                        
+            st.executeUpdate();
+	        
+            return st.getInt(7); 
+		}
+        catch(SQLException ex)
+        {
+        	System.out.println(new java.util.Date() + "NetworkApp:QuuDAO saveNextupSchedule " + ex.getMessage());
+        }
+        
+    	return -1;
+    }
+	
+	public NextupScheduleIn getNextupSchedule(int campaignId)
+    {
+    	try(
+    			Connection conn = getBusinessDBConnection();
+    			CallableStatement st = conn.prepareCall("call GetNextupSchedule(?)");
+			)
+		{
+    		st.setInt(1, campaignId);
+	            		
+    		try(ResultSet rs = st.executeQuery();)
+    		{		        
+	        	NextupScheduleIn schedule = null;  //There can only be 1 24-hr schedule for the campaign
+
+	        	while (rs.next()) 
+	        	{ 
+	        		int id = rs.getInt(1);   		 
+	        		
+	        		if (schedule == null) 
+	        		{ 
+	        			schedule = new NextupScheduleIn(rs.getString(2), rs.getString(3), rs.getString(4), new ArrayList<>(), new ArrayList<>());	        			 
+        			}   		 
+	        		
+	        		String dayId = rs.getString(5), 
+		        		stationId = rs.getString(6);		        		
+	        	
+		        	if (!schedule.getDay_ids().contains(dayId)) {
+		        	    schedule.getDay_ids().add(dayId);
+		        	}
+		        	if (!schedule.getRadio_station_ids().contains(stationId)) {
+		        	    schedule.getRadio_station_ids().add(stationId);
+		        	}		        	
+	        	}
+	            
+	            return schedule;
+    		}
+	    }
+		catch (SQLException ex)
+		{
+			System.out.println(new java.util.Date() + "NetworkApp:QuuDAO getNextupSchedule " + ex.getMessage());
+		}
+		
+    	return null;
+    }
+	
+	//Activate and add to station order table. This SP is different from the Quu2Go SP in that it does not do the conflict check. It returns -1 if the campaign is incomplete or there is an error.
+	public int activateNextup(int campaignId)
+    {
+		try(
+    			Connection conn = getBusinessDBConnection();
+    			CallableStatement st = conn.prepareCall("call upnext_sproc_activate_campaign(?,?,?,?)");
+			)
+        {
+			st.setInt(1, 2423);
+    		st.setInt(2, campaignId);
+    		    		                        
+    		st.registerOutParameter(3, Types.INTEGER);
+            st.registerOutParameter(4, Types.INTEGER);
+            
+            st.executeUpdate();
+	        
+            return st.getInt(4); 
+	    }
+        catch(SQLException ex)
+        {
+        	System.out.println(new java.util.Date() + "NetworkApp:QuuDAO activateNextup " + ex.getMessage());
+        }
+        
+    	return -1;
+    }
+		
+	public int deactivateNextup(int campaignId)
+    {
+    	try(
+    			Connection conn = getBusinessDBConnection();
+    			//PreparedStatement st = conn.prepareStatement("update qrt_campaigns set is_active = 0 where id = ?");
+    			CallableStatement st = conn.prepareCall("call upnext_sproc_deactivate_campaign(?)");
+			)
+        {
+    		st.setInt(1, campaignId);
+    		st.executeUpdate();
+    		
+    		return 1;
+	    }
+        catch(SQLException ex)
+        {
+        	System.out.println(new java.util.Date() + "NetworkApp:QuuDAO deactivateNextup " + ex.getMessage());
+        }
+        
+    	return -1;
+    }
+	
+	//Does a soft delete
+	public int deleteNextup(int campaignId)
+    {
+    	try(
+    			Connection conn = getBusinessDBConnection();
+    			PreparedStatement st = conn.prepareStatement("update upnext_campaigns set archived = 1, is_active = 0 where id = ?");    			
+			)
+        {
+    		st.setInt(1, campaignId);
+    		st.executeUpdate();
+    		
+    		return 1;
+	    }
+        catch(SQLException ex)
+        {
+        	System.out.println(new java.util.Date() + "NetworkApp:QuuDAO deleteNextup " + ex.getMessage());
+        }
+        
+    	return -1;
+    }
 }

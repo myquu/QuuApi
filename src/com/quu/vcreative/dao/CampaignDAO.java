@@ -21,7 +21,7 @@ import com.quu.vcreative.model.LineItemIn;
 @RequestScoped
 public class CampaignDAO extends BaseDAO implements ICampaignDAO{
 	
-	//Both this and saveLineItem share the same connection object. This was done to prevent headless adsyncs.
+	//The order and each line item are saved in separate database transactions. The SaveOrderSP has the transaction for all.
 	public int saveOrder(CampaignIn campaign)
     {
     	try(

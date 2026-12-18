@@ -41,8 +41,8 @@ public class CampaignController {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response save(CampaignIn campaignIn, @Context HttpServletRequest request)
 	{
-		// Removed manual reading of request body to avoid IllegalStateException
-		// Log the deserialized object instead
+		//Removed manual reading of request body to avoid IllegalStateException
+		//Log the deserialized object instead
 		//Util.logQueryString(campaignIn.toString());
 		
 		CampaignOut campaignOut = campaignService.save(campaignIn);

@@ -30,6 +30,10 @@ import com.quu.model.CartAssignment;
 import com.quu.model.EmergencyBlastHotkeyCategory;
 import com.quu.model.EmergencyBlastHotkeyIn;
 import com.quu.model.EmergencyBlastHotkeysIn;
+import com.quu.model.NextupCampaignIn;
+import com.quu.model.NextupCampaignOut;
+import com.quu.model.NextupCampaignsIn;
+import com.quu.model.NextupScheduleIn;
 import com.quu.model.EmergencyBlastHotkeyIn;
 import com.quu.model.RTLog;
 import com.quu.model.RapidPlayout;
@@ -395,6 +399,150 @@ public class QuuService implements IQuuService{
 		return 0;
 	}
 	
+	
+	//Returns a map of campaign names and (their generated campaign Ids or -1 in case of error).
+	public List<NextupCampaignOut> saveNextupsAndDependants(NextupCampaignsIn nextupsWithActivateValue)
+	{
+		List<NextupCampaignOut> campaignOutList = new ArrayList<>();		
+		List<String> errantCampaignNames = new ArrayList<>();
+		
+		int activate = nextupsWithActivateValue.getActivate();  //0 or 1. Tells if the camp needs to be activated or not.
+		
+		List<NextupCampaignIn> campaignList = nextupsWithActivateValue.getNextupList();
+		
+		for(NextupCampaignIn campaign : campaignList)
+		{									
+	    	int campaignId = quuDAO.saveNextupAndRDSFields(campaign);  //The campaign is created deactive.			   	
+	    	
+	    	int scheduleId = 0;
+	    	
+			if(campaignId != -1)
+			{
+				//There will only be 1 24-hr schedule so we either add the record or update it. Times will be hardcoded to 00:00 through 23:59.
+				scheduleId = saveNextupSchedule(campaignId, campaign.getSchedule(), false);				
+			}
+						
+			//If the BB and its schedules were created successfully. 
+			if(campaignId != -1 && scheduleId != -1)
+			{	
+				int active = 0;
+				
+				if(activate == 1)
+				{
+					active = quuDAO.activateNextup(campaignId);  //status says successful activation or not.
+				}
+				
+				campaignOutList.add(new NextupCampaignOut(campaignId, campaign.getName(), active));
+			}
+			//If there was an error in creating the campaign or its schedule then deactivate the campaign.
+			else
+			{
+				quuDAO.deactivateNextup(campaignId);
+				
+				errantCampaignNames.add(campaign.getName());
+				campaignOutList.add(new NextupCampaignOut(campaignId, campaign.getName(), 0));
+			}
+		}
+			
+		//If any campaign was activated or deactivated, clear the cache.
+		//Exception: if activate was 1 but there was an error in creating the camp or its schedule then we will not activate so then the cache need not be cleared.
+		if(activate == 1 || !errantCampaignNames.isEmpty())  //if(activate == 1 && (errantCampaignNames.isEmpty() || errantCampaignNames.size() < campaignList.size()))
+		{
+			new Thread(() -> {
+				
+				List<Integer> campaignIds = campaignOutList.stream().map(NextupCampaignOut::getId).collect(Collectors.toList());
+				//Convert the List<Integer> to a List<String>
+		        List<String> stringIds = campaignIds.stream().map(String::valueOf).collect(Collectors.toList());
+				
+		        Util.clearQuuRDSCache(String.join(", ", stringIds), 15);				
+				
+			}).start();			
+		}
+		
+		return campaignOutList;
+	}
+	
+	//Edit the schedule for a campaign.
+	public int saveNextupSchedule(int campaignId, NextupScheduleIn schedule, boolean takeStatusAction)
+	{
+		int status = 1;
+	
+		//If the times are not in mm:ss format then don't create the schedule. Activating a campaign with such a schedule will make GetJ2GCampaignData() throw error and bring the entire system down.
+		if(!(schedule.getStart_time().matches("^[0-9]{2}:[0-9]{2}$") && schedule.getEnd_time().matches("^[0-9]{2}:[0-9]{2}$")))
+		{
+			status = -1;			
+		}
+		else
+		{		
+			int scheduleId = quuDAO.saveNextupSchedule(campaignId, schedule);
+			
+			//If there was an error in creating the schedule
+			if(scheduleId == -1)
+			{
+				status = -1;
+			}
+		}
+		
+		if(takeStatusAction)
+		{
+			if(status == 1)
+			{
+				status = quuDAO.activateNextup(campaignId);  //successful activation or not								
+			}
+			//If there was an error in creating the schedule then deactivate the campaign.
+			else
+			{
+				quuDAO.deactivateNextup(campaignId);
+			}
+			
+			new Thread(() -> Util.clearQuuRDSCache(String.valueOf(campaignId), 15)).start();			
+		}
+		
+		return status;
+	}
+	
+	public NextupScheduleIn getNextupSchedule(int campaignId) 
+	{
+		return quuDAO.getNextupSchedule(campaignId);
+	}
+	
+	
+	public int activateNextup(int id)
+	{
+		int status = quuDAO.activateNextup(id);
+		
+		if(status == 1)
+		{
+			new Thread(() -> Util.clearQuuRDSCache(String.valueOf(id), 15)).start();			
+		}
+		
+		return status;
+	}
+	
+	public int deactivateNextup(int id)
+	{
+		int status = quuDAO.deactivateNextup(id);
+		
+		if(status == 1)
+		{
+			new Thread(() -> Util.clearQuuRDSCache(String.valueOf(id), 15)).start();			
+		}
+		
+		return status;
+	}	
+	
+	public int deleteNextup(int id)
+	{
+		int status = quuDAO.deleteNextup(id);
+		
+		//The campaign being archived may be active or inactive. If it was active, it will get deactivated then archived. For that we need to clear the cache. Else its redundant.
+		if(status == 1)
+		{
+			new Thread(() -> Util.clearQuuRDSCache(String.valueOf(id), 15)).start();			
+		}
+		
+		return status;
+	}
 	
 	/////////////////////////////////////////  HELPER METHODS  /////////////////////////////////////////
 	

@@ -13,6 +13,9 @@ import com.quu.model.CartAssignment;
 import com.quu.model.EmergencyBlastHotkeyCategory;
 import com.quu.model.EmergencyBlastHotkeyIn;
 import com.quu.model.EmergencyBlastHotkeysIn;
+import com.quu.model.NextupCampaignOut;
+import com.quu.model.NextupCampaignsIn;
+import com.quu.model.NextupScheduleIn;
 import com.quu.model.EmergencyBlastHotkeyIn;
 import com.quu.model.RTLog;
 import com.quu.model.RapidPlayout;
@@ -47,5 +50,18 @@ public interface IQuuService {
 	public int activateEmergencyblastHotkey(int id, boolean takeStatusAction);
 	
 	public int deactivateEmergencyblastHotkey(int id, boolean takeStatusAction);	
+	
+	
+	public List<NextupCampaignOut> saveNextupsAndDependants(NextupCampaignsIn nextupsWithActivateValue);
+	
+	public int saveNextupSchedule(int campaignId, NextupScheduleIn schedule, boolean takeStatusAction);
+	
+	public NextupScheduleIn getNextupSchedule(int campaignId);
+	
+	public int activateNextup(int id);
+	
+	public int deactivateNextup(int id);
+	
+	public int deleteNextup(int id);
 	
 }

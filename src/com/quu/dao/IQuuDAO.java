@@ -9,6 +9,10 @@ import com.quu.model.BBScheduleIn;
 import com.quu.model.CartAssignment;
 import com.quu.model.EmergencyBlastHotkeyCategory;
 import com.quu.model.EmergencyBlastHotkeyIn;
+import com.quu.model.NextupCampaignIn;
+import com.quu.model.NextupCampaignOut;
+import com.quu.model.NextupCampaignsIn;
+import com.quu.model.NextupScheduleIn;
 import com.quu.model.RTLog;
 import com.quu.model.RapidPlayout;
 import com.quu.model.Station;
@@ -20,9 +24,7 @@ public interface IQuuDAO {
 	public StationMaps getStations();
 	
 		
-	public int saveBillboardAndRDSFields(BBCampaignIn campaign);
-	
-	//public int saveMessage(int campaignId, BBMessageIn message);
+	public int saveBillboardAndRDSFields(BBCampaignIn campaign);	
 	
 	public int saveBillboardSchedule(int campaignId, BBScheduleIn schedule);
 	
@@ -48,4 +50,17 @@ public interface IQuuDAO {
 	public int[] activateEmergencyblastHotkey(int id);
 	
 	public int[] deactivateEmergencyblastHotkey(int id);	
+	
+	
+	public int saveNextupAndRDSFields(NextupCampaignIn nextupsWithActivateValue);
+	
+	public int saveNextupSchedule(int campaignId, NextupScheduleIn schedule);
+	
+	public NextupScheduleIn getNextupSchedule(int campaignId);
+	
+	public int activateNextup(int id);
+	
+	public int deactivateNextup(int id);
+	
+	public int deleteNextup(int id);
 }
